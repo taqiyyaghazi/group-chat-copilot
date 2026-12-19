@@ -1,5 +1,12 @@
-import "dotenv/config";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
 import { z } from "zod";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Load root monorepo .env first, then allow apps/server/.env to override if present
+dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
+dotenv.config();
 
 const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1).default("postgresql://gcc:gcc@localhost:5432/gcc"),
