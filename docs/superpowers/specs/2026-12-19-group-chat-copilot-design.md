@@ -36,8 +36,8 @@ apps/web/  apps/server/  packages/shared/  docker-compose.yml  pnpm-workspace.ya
 ```
 
 ## Identitas & workspace
-- Halaman awal: "Buat workspace" menghasilkan kode acak 6 karakter (huruf besar + angka, misalnya `K7P2QX`). "Gabung" meminta kode + nama.
-- Kode yang tidak ada ditolak. Nama harus unik di dalam satu workspace.
+- Halaman awal: "Buat workspace" meminta nama pembuat, menghasilkan kode acak 6 karakter (huruf besar + angka, misalnya `K7P2QX`), dan langsung menggabungkannya sebagai peserta pertama dalam satu langkah *(keputusan builder/asisten)*. "Gabung" meminta kode + nama.
+- Kode yang tidak ada ditolak. Nama harus unik di dalam satu workspace; jika `localStorage` kosong dan nama sudah terpakai, server menolak duplikat dengan pesan error jelas (tanpa alur pemulihan/reclaim untuk MVP) *(keputusan builder/asisten)*.
 - Saat join, server membuat `participantId`/`sessionId` yang disimpan di `localStorage`. Setelah refresh, peserta tetap orang yang sama (rejoin otomatis).
 - Daftar peserta online (presence) ditampilkan.
 
@@ -45,7 +45,7 @@ apps/web/  apps/server/  packages/shared/  docker-compose.yml  pnpm-workspace.ya
 - `workspaces`: `id`, `code` (unik), `createdAt`, `lastSummarizedMessageId` (nullable).
 - `participants`: `id`, `workspaceId`, `name` (unik per workspace), `sessionToken`, `createdAt`.
 - `messages`: `id`, `workspaceId`, `participantId` (nullable untuk AI), `role` (`'user' | 'ai' | 'system'`), `content`, `createdAt`.
-- `tasks`: `title`, `description`, `assignee` (`participantId` nullable + teks bebas), `dueDate` (nullable), `status` (`todo`/`doing`/`done`).
+- `tasks`: `title`, `description`, `assigneeParticipantId` (FK nullable ke `participants.id`), `assigneeName` (teks nullable — diisi teks bebas jika tidak cocok dengan peserta, atau diisi keduanya jika nama cocok secara *case-insensitive*) *(keputusan builder/asisten)*, `dueDate` (nullable), `status` (`todo`/`doing`/`done`).
 - `decisions`: `content`, `rationale`, `decidedBy` (teks).
 - `openQuestions`: `question`, `context`, `status` (`open`/`resolved`), `answer` (nullable).
 - Semua item punya kolom: `id`, `workspaceId`, `source` (`'ai' | 'manual'`), `editedByHuman` (boolean), `deletedAt` (soft delete), `createdAt`, `updatedAt`.
@@ -56,16 +56,19 @@ apps/web/  apps/server/  packages/shared/  docker-compose.yml  pnpm-workspace.ya
 - **Edit bersamaan**: perubahan terakhir yang dipakai (*last-write-wins*).
 
 ## AI
-- **Tanya AI**: dipicu pesan yang mengandung `@ai` atau tombol "Ask @ai". Konteksnya pesan-pesan terbaru plus ringkasan isi workspace. Balasan di-stream dengan `streamText` lewat socket, lalu disimpan sebagai pesan `role: 'ai'`.
-- **Rangkum ke workspace**: tombol terpisah. Input: pesan sejak `lastSummarizedMessageId` (maksimal sekitar 200) plus item workspace saat ini. `generateObject` dengan skema Zod dari `packages/shared` menghasilkan item baru dan pembaruan.
+- **Tanya AI**: dipicu pesan yang mengandung `@ai` atau tombol "Ask @ai". Jika input berisi teks, tombol "Ask @ai" mengirimnya sebagai pesan user baru dengan prefix `@ai `; jika input kosong, tombol memicu AI menanggapi konteks terbaru tanpa membuat pesan user baru *(keputusan builder/asisten)*. Konteksnya pesan-pesan terbaru plus ringkasan isi workspace. Balasan di-stream dengan `streamText` lewat socket, lalu disimpan sebagai pesan `role: 'ai'`.
+- **Rangkum ke workspace**: tombol terpisah. Input: **200 pesan terlama** sejak `lastSummarizedMessageId` (agar tidak ada diskusi yang terlewat; cursor maju ke pesan terakhir di batch tersebut) *(keputusan builder/asisten)*, mencakup `role: 'user'` dan `'ai'` (dengan penanda `[AI]`), sedangkan `role: 'system'` dikecualikan *(keputusan builder/asisten)*, plus item workspace saat ini. `generateObject` dengan skema Zod dari `packages/shared` menghasilkan item baru dan pembaruan *(Catatan: mode structured output di 9Router masih menunggu konfirmasi pengguna — lihat Pertanyaan Terbuka)*.
   - Server menerapkan aturan: pembaruan hanya untuk item `source='ai' && !editedByHuman` && belum dihapus. Item yang dihapus tidak boleh dibuat ulang (item terhapus ikut dikirim ke AI sebagai "jangan dibuat ulang").
   - Hasil yang tidak valid menurut Zod tidak disimpan, dan muncul pesan sistem error di chat.
   - Setelah berhasil, `lastSummarizedMessageId` diperbarui.
-- Item yang diedit peserta langsung ditandai `editedByHuman=true`. Label "AI"/"manual" tampil di UI.
-- **Antrean**: satu antrean FIFO in-memory per workspace, diproses satu per satu. Statusnya (memproses + jumlah antrean) di-broadcast ke semua peserta.
+- Item yang diedit peserta langsung ditandai `editedByHuman=true` **per item** (mengunci seluruh field item tersebut dari pembaruan AI berikutnya, sesuai kesepakatan). Label "AI"/"manual" tampil di UI.
+- **Antrean**: satu antrean FIFO in-memory per workspace, diproses satu per satu. Statusnya (memproses + jumlah antrean) di-broadcast ke semua peserta. Permintaan "Rangkum ke workspace" ganda saat masih ada yang antre/berjalan di-dedup (tombol dinonaktifkan di UI dan duplikat diabaikan server) *(keputusan builder/asisten)*.
 
 ## UI
 Dua panel: kiri chat (pesan, input, tombol Ask @ai, indikator antrean AI, daftar online); kanan workspace dengan tab Task / Decision / Open Question, form tambah/edit, hapus, label sumber, tombol "✨ Rangkum ke workspace".
 
 ## Diserahkan ke builder
 Detail visual shadcn, pemilihan komponen, struktur folder internal tiap app, isi prompt AI, cara migrasi Drizzle, port, script dev, dan strategi testing (disarankan test untuk aturan merge AI dan antrean).
+
+## Pertanyaan Terbuka
+- Dukungan structured output di 9Router untuk `generateObject` (native `json_schema` vs JSON mode vs tool calling, dan apakah perlu fallback).
