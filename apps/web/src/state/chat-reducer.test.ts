@@ -51,4 +51,15 @@ describe("chatReducer", () => {
     expect(state.streams["s1"]).toBeUndefined();
     expect(state.messages.map((m) => m.id)).toEqual(["10"]);
   });
+
+  it("merges history_loaded with messages already received via socket without dropping them", () => {
+    let state = chatReducer(initialChatState, { type: "message_received", message: msg("3", "live") });
+    state = chatReducer(state, {
+      type: "history_loaded",
+      messages: [msg("1", "a"), msg("2", "b")],
+      hasMore: true,
+    });
+    expect(state.messages.map((m) => m.id)).toEqual(["1", "2", "3"]);
+    expect(state.hasMore).toBe(true);
+  });
 });

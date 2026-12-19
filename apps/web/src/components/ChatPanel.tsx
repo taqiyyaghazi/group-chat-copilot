@@ -40,12 +40,18 @@ export function ChatPanel({
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const lastMessageIdRef = useRef<string | null>(null);
 
   const streamEntries = Object.entries(streams);
+  const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, streamEntries.length]);
+    const isNewTail = lastMessageId !== null && lastMessageId !== lastMessageIdRef.current;
+    lastMessageIdRef.current = lastMessageId;
+    if (isNewTail || streamEntries.length > 0) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [lastMessageId, streamEntries.length]);
 
   async function handleCopyCode() {
     await navigator.clipboard?.writeText(workspaceCode).catch(() => {});

@@ -148,4 +148,30 @@ describe("AiQueue", () => {
     expect(ran).toEqual(["throws", "hangs", "after"]);
     expect(queue.getStatus("ws-1")).toEqual({ processing: null, pending: 0 });
   });
+
+  it("enforces timeout even when a job ignores AbortSignal", async () => {
+    vi.useFakeTimers();
+    const ran: string[] = [];
+    const queue = new AiQueue({ timeoutMs: 50, onStatus: () => {} });
+
+    queue.enqueue("ws-1", {
+      kind: "ask",
+      run: async () => {
+        ran.push("uncooperative");
+        await new Promise(() => {}); // never resolves and ignores signal
+      },
+    });
+    queue.enqueue("ws-1", {
+      kind: "ask",
+      run: async () => {
+        ran.push("next");
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(100);
+    vi.useRealTimers();
+
+    expect(ran).toEqual(["uncooperative", "next"]);
+    expect(queue.getStatus("ws-1")).toEqual({ processing: null, pending: 0 });
+  });
 });

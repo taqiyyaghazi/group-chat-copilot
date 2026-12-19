@@ -21,8 +21,19 @@ function upsertById<T extends { id: string }>(list: T[], item: T): T[] {
 
 export function itemsReducer(state: WorkspaceItems, action: ItemsAction): WorkspaceItems {
   switch (action.type) {
-    case "items_loaded":
-      return action.items;
+    case "items_loaded": {
+      const merge = <T extends { id: string }>(dbList: T[], liveList: T[]): T[] => {
+        const byId = new Map<string, T>();
+        for (const item of dbList) byId.set(item.id, item);
+        for (const item of liveList) byId.set(item.id, item);
+        return Array.from(byId.values());
+      };
+      return {
+        tasks: merge(action.items.tasks, state.tasks),
+        decisions: merge(action.items.decisions, state.decisions),
+        openQuestions: merge(action.items.openQuestions, state.openQuestions),
+      };
+    }
 
     case "item_upserted": {
       const { payload } = action;

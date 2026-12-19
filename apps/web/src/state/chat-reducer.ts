@@ -22,12 +22,20 @@ export type ChatAction =
 
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
-    case "history_loaded":
+    case "history_loaded": {
+      const byId = new Map<string, Message>();
+      for (const m of action.messages) byId.set(m.id, m);
+      for (const m of state.messages) byId.set(m.id, m);
+      const merged = Array.from(byId.values()).sort((a, b) => {
+        const diff = BigInt(a.id) - BigInt(b.id);
+        return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+      });
       return {
         ...state,
-        messages: action.messages,
+        messages: merged,
         hasMore: action.hasMore,
       };
+    }
 
     case "older_prepended": {
       const existingIds = new Set(state.messages.map((m) => m.id));

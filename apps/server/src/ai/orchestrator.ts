@@ -22,7 +22,13 @@ export interface AiModelDeps {
     system: string;
     prompt: string;
     abortSignal?: AbortSignal;
-  }) => { textStream: AsyncIterable<string> };
+  }) => {
+    fullStream: AsyncIterable<
+      | { type: "text-delta"; textDelta: string }
+      | { type: "error"; error: unknown }
+      | { type: string }
+    >;
+  };
 }
 
 export function createAiOrchestrator(deps: {
@@ -69,14 +75,25 @@ export function createAiOrchestrator(deps: {
           io.to(room).emit("ai:stream:start", { streamId });
           streamStarted = true;
 
-          for await (const delta of result.textStream) {
+          for await (const part of result.fullStream) {
             if (signal.aborted) {
               throw new Error("Permintaan AI melebihi batas waktu");
             }
-            if (delta) {
-              accumulated += delta;
-              io.to(room).emit("ai:stream:chunk", { streamId, delta });
+            if (part.type === "error") {
+              const err = (part as { error: unknown }).error;
+              throw err instanceof Error ? err : new Error(String(err));
             }
+            if (part.type === "text-delta") {
+              const delta = (part as { textDelta: string }).textDelta;
+              if (delta) {
+                accumulated += delta;
+                io.to(room).emit("ai:stream:chunk", { streamId, delta });
+              }
+            }
+          }
+
+          if (signal.aborted) {
+            throw new Error("Permintaan AI melebihi batas waktu");
           }
 
           const finalText = accumulated.trim();
@@ -151,7 +168,13 @@ export function createAiOrchestrator(deps: {
           );
 
           const lastMessageId = newMessages[newMessages.length - 1].id;
-          const plan = planMerge(activeItems, deletedItems, summary, participants);
+          // Re-fetch active/deleted items right before planning so concurrent deletes/edits during LLM call are respected
+          const [freshActive, freshDeleted, freshParticipants] = await Promise.all([
+            services.itemService.listActiveItems(workspaceId),
+            services.itemService.listDeletedItems(workspaceId),
+            services.workspaceService.listParticipants(workspaceId),
+          ]);
+          const plan = planMerge(freshActive, freshDeleted, summary, freshParticipants);
           const { upserted } = await applySummary(db, workspaceId, lastMessageId, plan);
 
           for (const payload of upserted) {

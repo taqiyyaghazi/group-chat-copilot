@@ -50,4 +50,16 @@ describe("itemsReducer", () => {
     });
     expect(state.tasks).toHaveLength(0);
   });
+
+  it("preserves items received via socket when initial items_loaded arrives", () => {
+    let state = itemsReducer(initialItemsState, {
+      type: "item_upserted",
+      payload: { itemType: "task", item: task("t-live", "Live item") },
+    });
+    state = itemsReducer(state, {
+      type: "items_loaded",
+      items: { tasks: [task("t-db", "DB item")], decisions: [], openQuestions: [] },
+    });
+    expect(state.tasks.map((t) => t.id).sort()).toEqual(["t-db", "t-live"]);
+  });
 });

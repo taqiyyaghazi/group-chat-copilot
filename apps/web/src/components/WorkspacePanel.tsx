@@ -44,16 +44,29 @@ export function WorkspacePanel({
     existing: Task | Decision | OpenQuestion | null;
   } | null>(null);
   const [requestingSummary, setRequestingSummary] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const summarizeDisabled = requestingSummary || aiStatus.processing === "summarize";
 
   async function handleSummarize() {
     if (summarizeDisabled) return;
+    setActionError(null);
     setRequestingSummary(true);
     try {
       await onSummarize();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Gagal meminta rangkuman");
     } finally {
       setRequestingSummary(false);
+    }
+  }
+
+  async function handleDelete(itemType: ItemType, id: string) {
+    setActionError(null);
+    try {
+      await onDeleteItem(itemType, id);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Gagal menghapus item");
     }
   }
 
@@ -119,6 +132,11 @@ export function WorkspacePanel({
 
       {/* Item List */}
       <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+        {actionError && (
+          <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {actionError}
+          </p>
+        )}
         {activeTab === "task" && (
           <>
             {items.tasks.length === 0 && (
@@ -145,7 +163,7 @@ export function WorkspacePanel({
                     <Button
                       variant="ghost"
                       size="icon"
-                      onClick={() => onDeleteItem("task", t.id)}
+                      onClick={() => handleDelete("task", t.id)}
                       aria-label="Hapus task"
                     >
                       <Trash2 className="h-3.5 w-3.5 text-destructive" />
@@ -189,7 +207,7 @@ export function WorkspacePanel({
                     <Button
                       variant="ghost"
                       size="icon"
-                      onClick={() => onDeleteItem("decision", d.id)}
+                      onClick={() => handleDelete("decision", d.id)}
                       aria-label="Hapus decision"
                     >
                       <Trash2 className="h-3.5 w-3.5 text-destructive" />
@@ -238,7 +256,7 @@ export function WorkspacePanel({
                     <Button
                       variant="ghost"
                       size="icon"
-                      onClick={() => onDeleteItem("openQuestion", q.id)}
+                      onClick={() => handleDelete("openQuestion", q.id)}
                       aria-label="Hapus open question"
                     >
                       <Trash2 className="h-3.5 w-3.5 text-destructive" />

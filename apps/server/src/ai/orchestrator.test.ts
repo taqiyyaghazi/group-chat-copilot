@@ -104,9 +104,9 @@ describe("AI orchestrator end-to-end", () => {
 
   it("streams @ai response chunks and persists final AI message", async () => {
     streamTextMock.mockReturnValue({
-      textStream: (async function* () {
-        yield "Halo ";
-        yield "dunia!";
+      fullStream: (async function* () {
+        yield { type: "text-delta", textDelta: "Halo " };
+        yield { type: "text-delta", textDelta: "dunia!" };
       })(),
     });
 
@@ -127,6 +127,82 @@ describe("AI orchestrator end-to-end", () => {
     expect(chunks.join("")).toBe("Halo dunia!");
     expect(aiMsg?.role).toBe("ai");
     expect(aiMsg?.content).toBe("Halo dunia!");
+  });
+
+  it("posts system error message instead of saving partial reply when fullStream yields error", async () => {
+    streamTextMock.mockReturnValue({
+      fullStream: (async function* () {
+        yield { type: "text-delta", textDelta: "Sebagian..." };
+        yield { type: "error", error: new Error("9Router 502") };
+      })(),
+    });
+
+    const c1 = await workspaceService.createWorkspace("Budi");
+    const s1 = await connectSocket(port, c1.sessionToken);
+    sockets.push(s1);
+
+    let endMessage: Message | undefined = { id: "sentinel" } as Message;
+    s1.once("ai:stream:end", ({ message }) => {
+      endMessage = message;
+    });
+    const sysPromise = new Promise<Message>((resolve) => {
+      s1.on("message:new", (msg) => {
+        if (msg.role === "system") resolve(msg);
+      });
+    });
+
+    await s1.emitWithAck("message:send", { content: "@ai tes error" });
+    const sysMsg = await sysPromise;
+    expect(sysMsg.content).toContain("Gagal mendapatkan respons AI");
+    expect(endMessage).toBeUndefined();
+  });
+
+  it("does not recreate an item deleted while summarize LLM call is in flight", async () => {
+    const c1 = await workspaceService.createWorkspace("Budi");
+    await messageService.createMessage({
+      workspaceId: c1.workspace.id,
+      participantId: c1.participant.id,
+      role: "user",
+      content: "Kita perlu siapkan rilis",
+    });
+    const created = await itemService.createManualItem(c1.workspace.id, "task", {
+      title: "Siapkan rilis",
+      description: "",
+      assigneeParticipantId: null,
+      assigneeName: null,
+      dueDate: null,
+      status: "todo",
+    });
+
+    generateTextMock.mockImplementation(async () => {
+      // Simulate user deleting the item while LLM is running
+      await itemService.softDeleteItem(c1.workspace.id, "task", created.item.id);
+      return {
+        text: JSON.stringify({
+          tasks: {
+            create: [{ title: "Siapkan rilis", description: "", assigneeName: null, dueDate: null, status: "todo" }],
+            update: [],
+          },
+          decisions: { create: [], update: [] },
+          openQuestions: { create: [], update: [] },
+        }),
+      };
+    });
+
+    const s1 = await connectSocket(port, c1.sessionToken);
+    sockets.push(s1);
+
+    const sysPromise = new Promise<Message>((resolve) => {
+      s1.on("message:new", (msg) => {
+        if (msg.role === "system") resolve(msg);
+      });
+    });
+
+    await s1.emitWithAck("summarize:request");
+    await sysPromise;
+
+    const active = await itemService.listActiveItems(c1.workspace.id);
+    expect(active.tasks).toHaveLength(0);
   });
 
   it("skips AI call and posts system message when no new messages to summarize", async () => {

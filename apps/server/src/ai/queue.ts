@@ -66,13 +66,20 @@ export class AiQueue {
       this.onStatus(workspaceId, this.getStatus(workspaceId));
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(new Error("AI timeout")), this.timeoutMs);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error("AI timeout");
+          controller.abort(err);
+          reject(err);
+        }, this.timeoutMs);
+      });
       try {
-        await job.run(controller.signal);
+        await Promise.race([job.run(controller.signal), timeoutPromise]);
       } catch {
         // Error handling is done inside the job; never stall the queue.
       } finally {
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
       }
     }
 

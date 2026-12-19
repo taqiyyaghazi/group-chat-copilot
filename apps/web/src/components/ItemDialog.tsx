@@ -60,10 +60,17 @@ export function ItemDialog({ itemType, existing, participants, onClose, onSave }
         const match = participants.find(
           (p) => p.name.toLowerCase() === trimmedAssignee.toLowerCase()
         );
+        const preservedId =
+          !match &&
+          existingTask &&
+          trimmedAssignee &&
+          existingTask.assigneeName?.toLowerCase() === trimmedAssignee.toLowerCase()
+            ? existingTask.assigneeParticipantId
+            : null;
         await onSave({
           title,
           description,
-          assigneeParticipantId: match ? match.id : null,
+          assigneeParticipantId: match ? match.id : preservedId,
           assigneeName: trimmedAssignee || null,
           dueDate: dueDate.trim() || null,
           status: taskStatus,
