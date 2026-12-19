@@ -3,9 +3,11 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { ZodError } from "zod";
 import type { AppDb } from "./db/client.js";
 import { ConflictError, NotFoundError, UnauthorizedError } from "./errors.js";
+import { createItemRouter } from "./routes/item.routes.js";
 import { createMessageRouter } from "./routes/message.routes.js";
 import { createSessionRouter } from "./routes/session.routes.js";
 import { createWorkspaceRouter } from "./routes/workspace.routes.js";
+import { createItemService, type ItemService } from "./services/item.service.js";
 import { createMessageService, type MessageService } from "./services/message.service.js";
 import { createWorkspaceService, type WorkspaceService } from "./services/workspace.service.js";
 
@@ -13,6 +15,7 @@ export interface AppDeps {
   db?: AppDb;
   workspaceService?: WorkspaceService;
   messageService?: MessageService;
+  itemService?: ItemService;
 }
 
 export function createApp(deps: AppDeps = {}) {
@@ -27,8 +30,10 @@ export function createApp(deps: AppDeps = {}) {
   if (deps.db) {
     const workspaceService = deps.workspaceService ?? createWorkspaceService(deps.db);
     const messageService = deps.messageService ?? createMessageService(deps.db);
+    const itemService = deps.itemService ?? createItemService(deps.db);
     app.use("/api/workspaces", createWorkspaceRouter(workspaceService));
     app.use("/api/workspaces/:code/messages", createMessageRouter(workspaceService, messageService));
+    app.use("/api/workspaces/:code/items", createItemRouter(workspaceService, itemService));
     app.use("/api/session", createSessionRouter(workspaceService));
   }
 
