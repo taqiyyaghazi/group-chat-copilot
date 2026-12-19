@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gcc
+      POSTGRES_PASSWORD: gcc
+      POSTGRES_DB: gcc
+    ports:
+      - "5432:5432"
+    volumes:
+      - gcc_pgdata:/var/lib/postgresql/data
+      - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/01-init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gcc -d gcc"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  gcc_pgdata:
