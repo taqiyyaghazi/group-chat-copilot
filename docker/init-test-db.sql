@@ -1,0 +1,1 @@
+CREATE DATABASE gcc_test;

@@ -1,0 +1,14 @@
+{
+  "name": "group-chat-copilot",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @gcc/server --filter @gcc/web dev",
+    "build": "pnpm --filter @gcc/shared build && pnpm --filter @gcc/server build && pnpm --filter @gcc/web build",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0"
+  }
+}
