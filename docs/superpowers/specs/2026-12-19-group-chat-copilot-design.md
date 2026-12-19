@@ -1,0 +1,71 @@
+# Group Chat Copilot — Desain
+
+## Tujuan & alasan
+Prototype MVP yang dijalankan di lokal: ruang diskusi chat real-time untuk rapat, dengan workspace bersama berisi Task, Decision, dan Open Question. Isi workspace bisa diedit manual atau diisi AI saat diminta. Fokusnya semua user story di README berfungsi dengan rapi. Keamanan, autentikasi, dan skala ditunda.
+
+## Goals
+- Buat/gabung workspace dengan kode + nama, tanpa login.
+- Chat real-time dengan riwayat tersimpan.
+- `@ai` / tombol "Ask @ai": AI membalas di chat (streaming).
+- Tombol "Rangkum ke workspace": AI mengekstrak Task, Decision, dan Open Question dari diskusi.
+- Lihat/tambah/edit/hapus item workspace secara real-time.
+- Antrean untuk panggilan AI yang datang bersamaan.
+
+## Non-goals
+Autentikasi/akun, deploy ke produksi, skala multi-instance, Redis, ekstraksi otomatis di latar belakang, kunci edit/kolaborasi tingkat karakter, notifikasi, upload file.
+
+## Anti-goals
+- AI menimpa item yang sudah diedit manusia.
+- AI menghidupkan lagi item yang sudah dihapus.
+- Hasil AI yang tidak valid masuk ke database.
+- Panggilan AI terjadi tanpa diminta pengguna (pemborosan).
+
+## Constraints / Stack (keputusan pengguna)
+Frontend React + Vite (TypeScript), Tailwind, shadcn/ui. Backend Node.js, Express, Socket.io, PostgreSQL via Docker Compose, Drizzle ORM. AI: Vercel AI SDK, Zod. AI gateway: 9Router (endpoint kompatibel OpenAI; base URL, API key, dan model diatur di `.env`).
+
+## Approaches (struktur proyek)
+- **A. Monorepo pnpm workspaces** (`apps/web`, `apps/server`, `packages/shared`). **DIPILIH**: skema Zod dan tipe event socket ditulis sekali dan dipakai di AI, server, dan client.
+- **B. Folder `client/` + `server/` terpisah**: lebih cepat dimulai, tetapi tipe/skema terduplikasi dan cepat tidak sinkron.
+- **C. Satu paket, Express menyajikan build Vite**: dependensi tercampur, DX dev lebih ribet, manfaatnya kecil untuk aplikasi lokal.
+
+Untuk pemicu AI: dipilih "hanya saat diminta" untuk menghemat panggilan. Opsi yang ditolak: ekstraksi otomatis saat diskusi jeda (lebih mahal, rawan bentrok dengan editan) dan ekstraksi di setiap `@ai` (mencampur dua tugas).
+
+## Struktur
+```
+apps/web/  apps/server/  packages/shared/  docker-compose.yml  pnpm-workspace.yaml  .env.example
+```
+
+## Identitas & workspace
+- Halaman awal: "Buat workspace" menghasilkan kode acak 6 karakter (huruf besar + angka, misalnya `K7P2QX`). "Gabung" meminta kode + nama.
+- Kode yang tidak ada ditolak. Nama harus unik di dalam satu workspace.
+- Saat join, server membuat `participantId`/`sessionId` yang disimpan di `localStorage`. Setelah refresh, peserta tetap orang yang sama (rejoin otomatis).
+- Daftar peserta online (presence) ditampilkan.
+
+## Model data (Postgres/Drizzle)
+- `workspaces`: `id`, `code` (unik), `createdAt`, `lastSummarizedMessageId` (nullable).
+- `participants`: `id`, `workspaceId`, `name` (unik per workspace), `sessionToken`, `createdAt`.
+- `messages`: `id`, `workspaceId`, `participantId` (nullable untuk AI), `role` (`'user' | 'ai' | 'system'`), `content`, `createdAt`.
+- `tasks`: `title`, `description`, `assignee` (`participantId` nullable + teks bebas), `dueDate` (nullable), `status` (`todo`/`doing`/`done`).
+- `decisions`: `content`, `rationale`, `decidedBy` (teks).
+- `openQuestions`: `question`, `context`, `status` (`open`/`resolved`), `answer` (nullable).
+- Semua item punya kolom: `id`, `workspaceId`, `source` (`'ai' | 'manual'`), `editedByHuman` (boolean), `deletedAt` (soft delete), `createdAt`, `updatedAt`.
+
+## Alur komunikasi
+- **REST**: POST buat workspace; POST gabung; GET riwayat pesan bertahap (50 terakhir, pesan lebih lama dimuat saat gulir ke atas); GET isi workspace awal.
+- **Socket.io** (room per workspace): kirim/terima pesan, tambah/edit/hapus item (broadcast ke semua), status antrean AI, presence, potongan streaming balasan AI.
+- **Edit bersamaan**: perubahan terakhir yang dipakai (*last-write-wins*).
+
+## AI
+- **Tanya AI**: dipicu pesan yang mengandung `@ai` atau tombol "Ask @ai". Konteksnya pesan-pesan terbaru plus ringkasan isi workspace. Balasan di-stream dengan `streamText` lewat socket, lalu disimpan sebagai pesan `role: 'ai'`.
+- **Rangkum ke workspace**: tombol terpisah. Input: pesan sejak `lastSummarizedMessageId` (maksimal sekitar 200) plus item workspace saat ini. `generateObject` dengan skema Zod dari `packages/shared` menghasilkan item baru dan pembaruan.
+  - Server menerapkan aturan: pembaruan hanya untuk item `source='ai' && !editedByHuman` && belum dihapus. Item yang dihapus tidak boleh dibuat ulang (item terhapus ikut dikirim ke AI sebagai "jangan dibuat ulang").
+  - Hasil yang tidak valid menurut Zod tidak disimpan, dan muncul pesan sistem error di chat.
+  - Setelah berhasil, `lastSummarizedMessageId` diperbarui.
+- Item yang diedit peserta langsung ditandai `editedByHuman=true`. Label "AI"/"manual" tampil di UI.
+- **Antrean**: satu antrean FIFO in-memory per workspace, diproses satu per satu. Statusnya (memproses + jumlah antrean) di-broadcast ke semua peserta.
+
+## UI
+Dua panel: kiri chat (pesan, input, tombol Ask @ai, indikator antrean AI, daftar online); kanan workspace dengan tab Task / Decision / Open Question, form tambah/edit, hapus, label sumber, tombol "✨ Rangkum ke workspace".
+
+## Diserahkan ke builder
+Detail visual shadcn, pemilihan komponen, struktur folder internal tiap app, isi prompt AI, cara migrasi Drizzle, port, script dev, dan strategi testing (disarankan test untuk aturan merge AI dan antrean).
