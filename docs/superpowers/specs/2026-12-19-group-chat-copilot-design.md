@@ -21,7 +21,9 @@ Autentikasi/akun, deploy ke produksi, skala multi-instance, Redis, ekstraksi oto
 - Panggilan AI terjadi tanpa diminta pengguna (pemborosan).
 
 ## Constraints / Stack (keputusan pengguna)
-Frontend React + Vite (TypeScript), Tailwind, shadcn/ui. Backend Node.js, Express, Socket.io, PostgreSQL via Docker Compose, Drizzle ORM. AI: Vercel AI SDK, Zod. AI gateway: 9Router (endpoint kompatibel OpenAI; base URL, API key, dan model diatur di `.env`).
+Frontend React + Vite (TypeScript), Tailwind, shadcn/ui. Backend Node.js, Express, Socket.io, PostgreSQL via Docker Compose, Drizzle ORM. AI: Vercel AI SDK (`@ai-sdk/openai-compatible` lewat `createOpenAICompatible`), Zod. AI gateway: 9Router (endpoint kompatibel OpenAI; `AI_BASE_URL`, `AI_API_KEY`, dan `AI_MODEL` diatur di `.env`, default `AI_MODEL=my-combo`).
+
+Model yang dipakai adalah combo 9Router **`my-combo`** dengan urutan fallback: `oc/deepseek-v4.1-flash-free`, `oc/flint-v1.1-free`, `nvidia/nvidia/nemotron-3.5-lightning-30...`, `oc/nemotron-3.5-super-vl-free`, `oc/muse-ember-1.1-free`. Karena model yang menjawab bisa berganti-ganti dan kapabilitasnya (`json_schema`, tool calling, `response_format`) tidak seragam, integrasi AI tidak boleh bergantung pada structured output native.
 
 ## Approaches (struktur proyek)
 - **A. Monorepo pnpm workspaces** (`apps/web`, `apps/server`, `packages/shared`). **DIPILIH**: skema Zod dan tipe event socket ditulis sekali dan dipakai di AI, server, dan client.
@@ -56,11 +58,12 @@ apps/web/  apps/server/  packages/shared/  docker-compose.yml  pnpm-workspace.ya
 - **Edit bersamaan**: perubahan terakhir yang dipakai (*last-write-wins*).
 
 ## AI
-- **Tanya AI**: dipicu pesan yang mengandung `@ai` atau tombol "Ask @ai". Jika input berisi teks, tombol "Ask @ai" mengirimnya sebagai pesan user baru dengan prefix `@ai `; jika input kosong, tombol memicu AI menanggapi konteks terbaru tanpa membuat pesan user baru *(keputusan builder/asisten)*. Konteksnya pesan-pesan terbaru plus ringkasan isi workspace. Balasan di-stream dengan `streamText` lewat socket, lalu disimpan sebagai pesan `role: 'ai'`.
-- **Rangkum ke workspace**: tombol terpisah. Input: **200 pesan terlama** sejak `lastSummarizedMessageId` (agar tidak ada diskusi yang terlewat; cursor maju ke pesan terakhir di batch tersebut) *(keputusan builder/asisten)*, mencakup `role: 'user'` dan `'ai'` (dengan penanda `[AI]`), sedangkan `role: 'system'` dikecualikan *(keputusan builder/asisten)*, plus item workspace saat ini. `generateObject` dengan skema Zod dari `packages/shared` menghasilkan item baru dan pembaruan *(Catatan: mode structured output di 9Router masih menunggu konfirmasi pengguna — lihat Pertanyaan Terbuka)*.
+- **Tanya AI**: dipicu pesan yang mengandung `@ai` atau tombol "Ask @ai". Jika input berisi teks, tombol "Ask @ai" mengirimnya sebagai pesan user baru dengan prefix `@ai `; jika input kosong, tombol memicu AI menanggapi konteks terbaru tanpa membuat pesan user baru *(keputusan builder/asisten)*. Konteksnya pesan-pesan terbaru plus ringkasan isi workspace. Balasan di-stream dengan `streamText` biasa lewat socket, lalu disimpan sebagai pesan `role: 'ai'`.
+- **Rangkum ke workspace**: tombol terpisah. Input: **200 pesan terlama** sejak `lastSummarizedMessageId` (agar tidak ada diskusi yang terlewat; cursor maju ke pesan terakhir di batch tersebut) *(keputusan builder/asisten)*, mencakup `role: 'user'` dan `'ai'` (dengan penanda `[AI]`), sedangkan `role: 'system'` dikecualikan *(keputusan builder/asisten)*, plus item workspace saat ini. Karena `my-combo` berisi model dengan kapabilitas tidak seragam, **jangan pakai `generateObject`** mode `json_schema`/`tool`: pakai `generateText` dengan prompt yang menyertakan bentuk JSON yang diminta (diturunkan dari skema Zod di `packages/shared`) dan instruksi "balas hanya JSON". Server mengekstrak blok JSON dari teks (menangani pembungkus ```` ```json ````), lalu `JSON.parse`, lalu `schema.safeParse`. Jika gagal, ulangi sekali dengan pesan error validasi dilampirkan *(keputusan asisten)*.
   - Server menerapkan aturan: pembaruan hanya untuk item `source='ai' && !editedByHuman` && belum dihapus. Item yang dihapus tidak boleh dibuat ulang (item terhapus ikut dikirim ke AI sebagai "jangan dibuat ulang").
-  - Hasil yang tidak valid menurut Zod tidak disimpan, dan muncul pesan sistem error di chat.
+  - Jika setelah percobaan ulang hasil masih tidak valid menurut Zod, tidak ada yang disimpan dan muncul pesan sistem error di chat.
   - Setelah berhasil, `lastSummarizedMessageId` diperbarui.
+- **Timeout AI**: setiap panggilan AI diberi timeout (misalnya 60 detik; angka pastinya diserahkan ke builder) supaya antrean tidak macet jika salah satu model menggantung *(keputusan asisten)*.
 - Item yang diedit peserta langsung ditandai `editedByHuman=true` **per item** (mengunci seluruh field item tersebut dari pembaruan AI berikutnya, sesuai kesepakatan). Label "AI"/"manual" tampil di UI.
 - **Antrean**: satu antrean FIFO in-memory per workspace, diproses satu per satu. Statusnya (memproses + jumlah antrean) di-broadcast ke semua peserta. Permintaan "Rangkum ke workspace" ganda saat masih ada yang antre/berjalan di-dedup (tombol dinonaktifkan di UI dan duplikat diabaikan server) *(keputusan builder/asisten)*.
 
@@ -68,7 +71,4 @@ apps/web/  apps/server/  packages/shared/  docker-compose.yml  pnpm-workspace.ya
 Dua panel: kiri chat (pesan, input, tombol Ask @ai, indikator antrean AI, daftar online); kanan workspace dengan tab Task / Decision / Open Question, form tambah/edit, hapus, label sumber, tombol "✨ Rangkum ke workspace".
 
 ## Diserahkan ke builder
-Detail visual shadcn, pemilihan komponen, struktur folder internal tiap app, isi prompt AI, cara migrasi Drizzle, port, script dev, dan strategi testing (disarankan test untuk aturan merge AI dan antrean).
-
-## Pertanyaan Terbuka
-- Dukungan structured output di 9Router untuk `generateObject` (native `json_schema` vs JSON mode vs tool calling, dan apakah perlu fallback).
+Detail visual shadcn, pemilihan komponen, struktur folder internal tiap app, isi prompt AI, cara migrasi Drizzle, port, script dev, angka pasti timeout AI, dan strategi testing (disarankan test untuk aturan merge AI dan antrean).
